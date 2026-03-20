@@ -1,0 +1,73 @@
+scene_name: warehouse_a
+
+paths:
+  scene_usd_host: /home/hhk/workspace/May_DT/data/usd/warehouse_a.usd
+  output_root: /home/hhk/workspace/May_DT/data/runs
+  workspace_host: /home/hhk/workspace/May_DT
+  workspace_container: /workspace/May_DT
+  mapping_yaml_host: /home/hhk/workspace/May_DT/mapplings/usd_merial_to_radio.yaml
+
+docker:
+  container_name: isaac-sim
+
+isaac:
+  python_sh: ./python.sh
+  capture_script: scripts/isaac_capture.py
+  export_script: scripts/usd_export.py
+
+host:
+  bridge_script: scripts/usd_to_mituba_manifest.py
+  sionna_script: scripts/run_sionna_rt.py
+
+capture:
+  output_rel: replicator
+  sensors_root: /World/Sensors
+  settle_frames: 4
+  camera:
+    prim_path: /World/Sensors/Camera
+    resolution: [1280, 720]
+  lidar:
+    prim_path: /World/Sensors/Lidar
+    profile: Example_Rotary
+    initial_translation: [0.0, 0.0, 0.0]
+  measurement_poses:
+    - position: [0.0, 0.0, 1.5]
+      quat_wxyz: [1.0, 0.0, 0.0, 0.0]
+    - position: [2.0, 0.0, 1.5]
+      quat_wxyz: [1.0, 0.0, 0.0, 0.0]
+    - position: [4.0, 1.0, 1.5]
+      quat_wxyz: [0.9238795, 0.0, 0.0, 0.3826834]
+
+export:
+  output_rel: export
+  root_prim: /World
+
+bridge:
+  output_rel: mitsuba
+
+options:
+  skip_capture: false
+  skip_export: false
+  skip_bridge: false
+  skip_raytrace: false
+  fail_fast: true
+
+sionna:
+  output_rel: sionna
+  frequency_hz: 28000000000.0
+  max_depth: 4
+  tx_position: [0.0, -5.0, 3.0]
+  tx_array:
+    num_rows: 1
+    num_cols: 4
+    vertical_spacing: 0.5
+    horizontal_spacing: 0.5
+    pattern: tr38901
+    polarization: V
+  rx_array:
+    num_rows: 1
+    num_cols: 4
+    vertical_spacing: 0.5
+    horizontal_spacing: 0.5
+    pattern: tr38901
+    polarization: V

@@ -1,0 +1,13 @@
+default: concrete
+
+rules:
+  - match_material_name: ["glass", "window"]
+    radio: glass
+  - match_material_name: ["metal", "steel", "aluminum"]
+    radio: metal
+  - match_material_name: ["wood", "timber"]
+    radio: wood
+  - match_semantic_label: ["floor", "wall", "ceiling"]
+    radio: concrete
+  - match_semantic_label: ["door"]
+    radio: wood
