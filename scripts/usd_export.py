@@ -128,6 +128,8 @@ def main() -> None:
             "scene_usd": runtime["scene_usd_host"],
             "root_prim": root_prim_path,
             "mesh_count": len(meshes),
+            "export_root": str(export_dir),
+            "mesh_dir": str(mesh_dir),
             "meshes": meshes,
         },
     )

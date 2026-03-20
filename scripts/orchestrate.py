@@ -1,5 +1,6 @@
 import argparse
 import hashlib
+import os
 import shlex
 import subprocess
 import sys
@@ -38,6 +39,7 @@ def run_cmd(
     step_name: str,
     logs_dir: Path,
     cwd: Path | None = None,
+    env: dict[str, str] | None = None,
     fail_fast: bool = True,
 ) -> StepResult:
     mkdir(logs_dir)
@@ -49,6 +51,7 @@ def run_cmd(
         proc = subprocess.run(
             cmd,
             cwd=str(cwd) if cwd else None,
+            env=env,
             stdout=out,
             stderr=err,
             text=True,
@@ -75,6 +78,44 @@ def docker_exec_cmd(container_name: str, inner_cmd: str) -> list[str]:
     return ["docker", "exec", container_name, "bash", "-lc", inner_cmd]
 
 
+def build_isaac_inner_cmd(
+    workspace_container: str,
+    python_launcher: str,
+    script_path: str,
+    config_path: str,
+    extra_candidates: list[str] | None = None,
+) -> str:
+    candidates = [python_launcher]
+    candidates.extend(extra_candidates or [])
+    candidates.extend(["./python.sh", "/isaac-sim/python.sh", "/isaac-sim/kit/python/bin/python3"])
+
+    checked = []
+    checks = []
+    for candidate in candidates:
+        if candidate in checked:
+            continue
+        checked.append(candidate)
+        quoted = shlex.quote(candidate)
+        if "/" in candidate:
+            checks.append(
+                f'if [ -x {quoted} ]; then ISAAC_PY={quoted}; '
+                f'elif [ -f {quoted} ]; then ISAAC_PY={quoted}; fi'
+            )
+        else:
+            checks.append(f'if command -v {quoted} >/dev/null 2>&1; then ISAAC_PY=$(command -v {quoted}); fi')
+
+    checked_display = ", ".join(checked)
+    check_chain = "; ".join(f'if [ -z "$ISAAC_PY" ]; then {check}; fi' for check in checks)
+    return (
+        f"cd {shlex.quote(workspace_container)} && "
+        "ISAAC_PY=''; "
+        + check_chain
+        + "; "
+        + f'if [ -z "$ISAAC_PY" ]; then echo \'No Isaac Python launcher found. Checked: {checked_display}\' >&2; exit 127; fi; '
+        + f'exec "$ISAAC_PY" {shlex.quote(script_path)} --config {shlex.quote(config_path)}'
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", required=True)
@@ -95,6 +136,7 @@ def main() -> None:
 
     cfg = build_effective_config(raw_cfg, cfg_path, run_dir)
     runtime = cfg["runtime"]
+    artifacts = runtime["artifacts"]
 
     ensure_exists(Path(runtime["scene_usd_host"]), "USD scene")
     ensure_exists(Path(runtime["mapping_yaml_host"]), "Radio material mapping")
@@ -108,6 +150,8 @@ def main() -> None:
     python_sh = cfg["isaac"]["python_sh"]
     capture_script = cfg["isaac"]["capture_script"]
     export_script = cfg["isaac"]["export_script"]
+    python_candidates = cfg["isaac"].get("python_candidates", [])
+    isaac_env = {key: str(value) for key, value in cfg["isaac"].get("env", {}).items()}
     fail_fast = cfg.get("options", {}).get("fail_fast", True)
 
     effective_cfg_path = run_dir / "effective_config.yaml"
@@ -129,24 +173,48 @@ def main() -> None:
 
     try:
         if not cfg.get("options", {}).get("skip_capture", False):
-            inner = (
-                f"cd {shlex.quote(workspace_container)} && "
-                f"{shlex.quote(python_sh)} {shlex.quote(capture_script)} "
-                f"--config {shlex.quote(runtime['run_dir_container'] + '/effective_config.yaml')}"
+            inner = build_isaac_inner_cmd(
+                workspace_container=workspace_container,
+                python_launcher=python_sh,
+                script_path=capture_script,
+                config_path=runtime["run_dir_container"] + "/effective_config.yaml",
+                extra_candidates=python_candidates,
             )
             manifest["steps"].append(
-                asdict(run_cmd(docker_exec_cmd(container_name, inner), "capture", logs_dir, fail_fast=fail_fast))
+                asdict(
+                    run_cmd(
+                        docker_exec_cmd(container_name, inner),
+                        "capture",
+                        logs_dir,
+                        env={**os.environ, **isaac_env},
+                        fail_fast=fail_fast,
+                    )
+                )
             )
+            ensure_exists(Path(artifacts["poses_json_host"]), "Capture poses JSON")
+            ensure_exists(Path(artifacts["capture_manifest_host"]), "Capture manifest")
+            ensure_exists(Path(artifacts["sample_index_host"]), "Capture sample index")
 
         if not cfg.get("options", {}).get("skip_export", False):
-            inner = (
-                f"cd {shlex.quote(workspace_container)} && "
-                f"{shlex.quote(python_sh)} {shlex.quote(export_script)} "
-                f"--config {shlex.quote(runtime['run_dir_container'] + '/effective_config.yaml')}"
+            inner = build_isaac_inner_cmd(
+                workspace_container=workspace_container,
+                python_launcher=python_sh,
+                script_path=export_script,
+                config_path=runtime["run_dir_container"] + "/effective_config.yaml",
+                extra_candidates=python_candidates,
             )
             manifest["steps"].append(
-                asdict(run_cmd(docker_exec_cmd(container_name, inner), "export_scene", logs_dir, fail_fast=fail_fast))
+                asdict(
+                    run_cmd(
+                        docker_exec_cmd(container_name, inner),
+                        "export_scene",
+                        logs_dir,
+                        env={**os.environ, **isaac_env},
+                        fail_fast=fail_fast,
+                    )
+                )
             )
+            ensure_exists(Path(artifacts["export_manifest_host"]), "Export scene manifest")
 
         if not cfg.get("options", {}).get("skip_bridge", False):
             manifest["steps"].append(
@@ -175,6 +243,21 @@ def main() -> None:
             )
 
         manifest["status"] = "completed"
+        dump_json(
+            Path(artifacts["dataset_manifest_host"]),
+            {
+                "scene_name": scene_name,
+                "run_id": run_id,
+                "effective_config_path": str(effective_cfg_path),
+                "capture_manifest": artifacts["capture_manifest_host"],
+                "sample_index": artifacts["sample_index_host"],
+                "poses_json": artifacts["poses_json_host"],
+                "export_manifest": artifacts["export_manifest_host"],
+                "mitsuba_xml": artifacts["mitsuba_xml_host"],
+                "radio_material_map": artifacts["radio_map_host"],
+                "sionna_summary": artifacts["sionna_summary_host"],
+            },
+        )
     except Exception as exc:
         manifest["status"] = "failed"
         manifest["error"] = str(exc)

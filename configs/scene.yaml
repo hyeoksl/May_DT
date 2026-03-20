@@ -1,19 +1,21 @@
 scene_name: warehouse_a
 
 paths:
-  scene_usd_host: /home/hhk/workspace/May_DT/data/usd/warehouse_a.usd
+  scene_usd_host: /home/hhk/workspace/May_DT/data/usd/Industrial_NVD@10012/Assets/ArchVis/Industrial/Stages/IsaacWarehouse.usd
   output_root: /home/hhk/workspace/May_DT/data/runs
   workspace_host: /home/hhk/workspace/May_DT
-  workspace_container: /workspace/May_DT
+  workspace_container: /workspace
   mapping_yaml_host: /home/hhk/workspace/May_DT/mapplings/usd_merial_to_radio.yaml
 
 docker:
-  container_name: isaac-sim
+  container_name: isaac-sim-hhk
 
 isaac:
-  python_sh: ./python.sh
+  python_sh: /isaac-sim/python.sh
   capture_script: scripts/isaac_capture.py
   export_script: scripts/usd_export.py
+  env:
+    CUDA_VISIBLE_DEVICES: "0"
 
 host:
   bridge_script: scripts/usd_to_mituba_manifest.py
@@ -22,14 +24,34 @@ host:
 capture:
   output_rel: replicator
   sensors_root: /World/Sensors
-  settle_frames: 4
+  settle_frames: 2
+  rt_subframes: 1
   camera:
     prim_path: /World/Sensors/Camera
-    resolution: [1280, 720]
+    resolution: [640, 360]
   lidar:
     prim_path: /World/Sensors/Lidar
     profile: Example_Rotary
     initial_translation: [0.0, 0.0, 0.0]
+  outputs:
+    rgb: true
+    distance_to_camera: false
+    semantic_segmentation: false
+    colorize_semantic_segmentation: false
+  dataset:
+    copy_modalities_into_sample_dirs: true
+  camera_views:
+    mode: sweep
+    settle_frames: 1
+    rt_subframes: 1
+    radii: [0.8, 1.4]
+    heights: [0.0, 0.35]
+    samples_per_ring: 8
+    arc_degrees: 300.0
+    start_yaw_deg: -150.0
+    yaw_bias_deg: 0.0
+    pitch_bias_deg: -5.0
+    roll_offset_deg: 0.0
   measurement_poses:
     - position: [0.0, 0.0, 1.5]
       quat_wxyz: [1.0, 0.0, 0.0, 0.0]
